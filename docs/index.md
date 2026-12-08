@@ -930,7 +930,6 @@ Because each treatment has a single 12C and a single 13C gradient started from t
 
 
 ``` r
-# ---- tube totals ----
 tot_12C <- copies_12C %>%
   dplyr::group_by(treatment) %>%
   dplyr::summarize(tot_12C = sum(copies_12C))
@@ -940,7 +939,6 @@ tot_13C <- samp %>%
   dplyr::group_by(treatment) %>%
   dplyr::summarize(tot_13C = sum(copies))
 
-# ---- remove >10-fold mismatches ----
 check <- asv_shift %>%
   dplyr::left_join(copies_12C, by = c("treatment", "feature_id")) %>%
   dplyr::left_join(tot_12C, by = "treatment") %>%
@@ -994,14 +992,43 @@ asv_final_res=asv_enriched
 ```
 
 
+#### convert EAF from dna-sip to rna-sip
 
+``` r
+asv_final_res_editted=asv_final_res
+G_rna  <- 0.50                 # Papp: GC set to 50%
+M_rna  <- 339.49               # Papp: RNA molecular weight
+nC_rna <- 10 - 0.5 * G_rna     # Hungate eq. 8 at Papp's GC (= 9.75)
+
+# add back W_unlab (dropped in the asv_results select)
+asv_final_res_editted <- asv_final_res |>
+  dplyr::left_join(
+    dplyr::select(asv_shift, treatment, feature_id, W_unlab),
+    by = c("treatment", "feature_id")
+  )
+
+# qSIP2's DNA terms, using the GC qSIP2 estimated from the unlabeled WAD
+G_dna  <- (asv_final_res_editted$W_unlab - 1.64605745338531) / 0.0835059954345993
+M_dna  <- 0.496 * G_dna + 307.691
+nC_dna <- 10 - 0.5 * G_dna
+
+# EAF scales with M / n_C; isotope constants cancel
+rna_factor <- (M_rna / nC_rna) / (M_dna / nC_dna)
+
+asv_final_res_editted$observed_EAF_RNA <- asv_final_res_editted$observed_EAF * rna_factor
+asv_final_res_editted$lower_RNA        <- asv_final_res_editted$lower * rna_factor   # approximate: uses observed W_unlab, not resampled
+asv_final_res_editted$upper_RNA        <- asv_final_res_editted$upper * rna_factor
+
+asv_enriched=asv_final_res_editted
+```
 ## EAF vs 16S copy number
 
 ``` r
 # filter ASV EAF results
-asv_results_filt=subset(asv_enriched, enriched=="TRUE")
-asv_results_filt$Strain=asv_results_filt$feature_id
-summary(as.factor(asv_results_filt$treatment))
+library(dplyr)
+asv_final_res2=subset(asv_final_res_editted, enriched=="TRUE")
+asv_final_res2$Strain=asv_final_res2$feature_id
+summary(as.factor(asv_final_res2$treatment))
 ```
 
 ```
@@ -1011,8 +1038,8 @@ summary(as.factor(asv_results_filt$treatment))
 
 ``` r
 taxa=tax_table(phyo1)
-asv_results_filt_tax=merge(asv_results_filt, taxa, by="Strain")
-
+asv_results_filt_tax=merge(asv_final_res2, taxa, by="Strain")
+asv_results_filt=asv_final_res2
 # get copy nmber info
 numbs=read.csv(file='datafiles/copy_number.csv',
                header=T)
@@ -1073,7 +1100,7 @@ dim(glucose_A)
 ```
 
 ```
-## [1] 63 19
+## [1] 63 23
 ```
 
 ``` r
@@ -1081,7 +1108,7 @@ head(asv_enriched)
 ```
 
 ```
-## # A tibble: 6 × 10
+## # A tibble: 6 × 14
 ##   treatment    feature_id          shift observed_EAF lower upper  pval enriched
 ##   <chr>        <chr>               <dbl>        <dbl> <dbl> <dbl> <dbl> <lgl>   
 ## 1 Chemo_carbon ffd660f96ba6668b2… 0.0156        0.290 0.290 0.290     0 TRUE    
@@ -1090,7 +1117,8 @@ head(asv_enriched)
 ## 4 Chemo_carbon 1c2b8892a0d7f828d… 0.0122        0.228 0.228 0.228     0 TRUE    
 ## 5 Chemo_carbon 3fa2974b1f7010927… 0.0118        0.220 0.220 0.220     0 TRUE    
 ## 6 Chemo_carbon 5ed8f8f3a98e669d8… 0.0103        0.192 0.192 0.192     0 TRUE    
-## # ℹ 2 more variables: total_copies <dbl>, enriched_copies <dbl>
+## # ℹ 6 more variables: total_copies <dbl>, enriched_copies <dbl>, W_unlab <dbl>,
+## #   observed_EAF_RNA <dbl>, lower_RNA <dbl>, upper_RNA <dbl>
 ```
 
 ``` r
@@ -1098,7 +1126,7 @@ dim(subset(asv_enriched, treatment=="batch_glucose"))
 ```
 
 ```
-## [1] 66 10
+## [1] 66 14
 ```
 
 ``` r
@@ -1153,7 +1181,7 @@ dim(five_batch_A)
 ```
 
 ```
-## [1] 51 19
+## [1] 51 23
 ```
 
 ``` r
@@ -1209,7 +1237,7 @@ dim(five_chemo_A)
 ```
 
 ```
-## [1] 30 19
+## [1] 30 23
 ```
 
 ``` r
@@ -1217,7 +1245,7 @@ dim(five_batch_A)
 ```
 
 ```
-## [1] 51 19
+## [1] 51 23
 ```
 
 ``` r
@@ -1225,7 +1253,7 @@ dim(glucose_A)
 ```
 
 ```
-## [1] 63 19
+## [1] 63 23
 ```
 
 ``` r
@@ -1291,16 +1319,16 @@ desired_order=c("single", "multi")
 incorp_only$Substrate <- factor(incorp_only$Substrate, levels = desired_order)
 
 
-formula = incorp_only$copy_number ~ incorp_only$observed_EAF * incorp_only$Culture * incorp_only$Substrate
+formula = incorp_only$copy_number ~ incorp_only$observed_EAF_RNA * incorp_only$Culture * incorp_only$Substrate
 library(ggplot2)
 library(ggpmisc)
 incorp_only %>%
   dplyr::group_by(Culture, Substrate) %>%
   dplyr::summarize(
     n  = dplyr::n(),
-    r2 = summary(lm(copy_number ~ observed_EAF))$r.squared,
-    F  = summary(lm(copy_number ~ observed_EAF))$fstatistic[1],
-    p  = summary(lm(copy_number ~ observed_EAF))$coefficients[2, 4],
+    r2 = summary(lm(copy_number ~ observed_EAF_RNA))$r.squared,
+    F  = summary(lm(copy_number ~ observed_EAF_RNA))$fstatistic[1],
+    p  = summary(lm(copy_number ~ observed_EAF_RNA))$coefficients[2, 4],
     .groups = "drop"
   )
 ```
@@ -1309,13 +1337,13 @@ incorp_only %>%
 ## # A tibble: 3 × 6
 ##   Culture   Substrate     n     r2     F            p
 ##   <fct>     <fct>     <int>  <dbl> <dbl>        <dbl>
-## 1 batch     single       63 0.390  38.9  0.0000000461
-## 2 batch     multi        51 0.115   6.37 0.0149      
-## 3 chemostat multi        30 0.0437  1.28 0.268
+## 1 batch     single       63 0.390  39.0  0.0000000450
+## 2 batch     multi        51 0.115   6.36 0.0149      
+## 3 chemostat multi        30 0.0424  1.24 0.275
 ```
 
 ``` r
-ggplot(incorp_only, aes(x=observed_EAF, y=copy_number, color=Class_ag)) +
+ggplot(incorp_only, aes(x=observed_EAF_RNA, y=copy_number, color=Class_ag)) +
   #geom_point(size=as.numeric(incorp_only$copy_number)*0.7, alpha=0.8) +
   geom_point(size=3) +
   geom_smooth(aes(group = 1), method = "lm", se = TRUE, col='black', fullrange=TRUE)  +
@@ -1325,7 +1353,7 @@ ggplot(incorp_only, aes(x=observed_EAF, y=copy_number, color=Class_ag)) +
                formula = y ~ x, colour = "black",
                label.x = "left", label.y = "top", size = 4) +
   theme_bw(base_size=12) +
-      geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+      geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   xlab("Excess Atomic Fraction") +
   ylab("Index of Copiotrophy") + 
   theme(axis.line = element_line(colour = "black"),
@@ -1339,10 +1367,10 @@ ggplot(incorp_only, aes(x=observed_EAF, y=copy_number, color=Class_ag)) +
 ![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/copy-2-1.png)<!-- -->
 
 ``` r
-ggplot(incorp_only, aes(x=A, y=copy_number, color=Class_ag)) +
+ggplot(incorp_only, aes(x=observed_EAF_RNA, y=copy_number, color=Class_ag)) +
   #geom_point(size=as.numeric(incorp_only$copy_number)*0.7, alpha=0.8) +
   geom_point(size=3) +
-      geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+      geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
 
   geom_smooth(aes(group = 1), method = "lm", se = TRUE, col='black',fullrange=TRUE)  +
   facet_wrap(Culture ~ Substrate) +
@@ -1360,12 +1388,12 @@ ggplot(incorp_only, aes(x=A, y=copy_number, color=Class_ag)) +
 ![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/copy-2-2.png)<!-- -->
 
 ``` r
-plot_16s=ggplot(incorp_only, aes(x=A, y=copy_number, color=Class_ag)) +
+plot_16s=ggplot(incorp_only, aes(x=observed_EAF_RNA, y=copy_number, color=Class_ag)) +
   #geom_point(size=as.numeric(incorp_only$copy_number)*0.7, alpha=0.8) +
   geom_point(size=3) +
   geom_smooth(aes(group = 1), method = "lm", se = TRUE, col='black',fullrange=TRUE)  +
   facet_wrap(Culture ~ Substrate) +
-    geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+    geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   theme_bw(base_size=12) +
   xlab("Excess Atom Fraction") +
   ylab("16S Gene Copy Number") + 
@@ -1382,38 +1410,39 @@ plot_16s=ggplot(incorp_only, aes(x=A, y=copy_number, color=Class_ag)) +
 
 ``` r
 library(dplyr)
-df=glucose_A
+
+df=subset(incorp_only, treatment=="batch_glucose")
 df2 <- df |>
   mutate(Copy_Number = as.numeric(as.character(Copy_Number)))
 
-fit <- lm(Copy_Number ~ observed_EAF, data = df2)
+fit <- lm(Copy_Number ~ observed_EAF_RNA, data = df2)
 summary(fit)
 ```
 
 ```
 ## 
 ## Call:
-## lm(formula = Copy_Number ~ observed_EAF, data = df2)
+## lm(formula = Copy_Number ~ observed_EAF_RNA, data = df2)
 ## 
 ## Residuals:
 ##     Min      1Q  Median      3Q     Max 
-## -2.6802 -0.8203 -0.3096  0.7748  4.4898 
+## -2.6723 -0.8206 -0.3086  0.7832  4.4839 
 ## 
 ## Coefficients:
-##              Estimate Std. Error t value Pr(>|t|)    
-## (Intercept)    0.6620     0.3820   1.733   0.0881 .  
-## observed_EAF   5.5269     0.8858   6.239 4.61e-08 ***
+##                  Estimate Std. Error t value Pr(>|t|)    
+## (Intercept)        0.6631     0.3815   1.738   0.0872 .  
+## observed_EAF_RNA   5.3002     0.8487   6.245  4.5e-08 ***
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ## 
-## Residual standard error: 1.434 on 61 degrees of freedom
-## Multiple R-squared:  0.3896,	Adjusted R-squared:  0.3796 
-## F-statistic: 38.93 on 1 and 61 DF,  p-value: 4.611e-08
+## Residual standard error: 1.433 on 61 degrees of freedom
+## Multiple R-squared:   0.39,	Adjusted R-squared:   0.38 
+## F-statistic:    39 on 1 and 61 DF,  p-value: 4.505e-08
 ```
 
 ``` r
-gplot_glucose_A=ggplot(df2, aes(x = observed_EAF, y = Copy_Number)) +
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+gplot_glucose_A=ggplot(df2, aes(x = observed_EAF_RNA, y = Copy_Number)) +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   geom_point() +
   geom_smooth(method = "lm", formula = y ~ x) +
   theme_bw()  +
@@ -1423,38 +1452,38 @@ gplot_glucose_A=ggplot(df2, aes(x = observed_EAF, y = Copy_Number)) +
     panel.grid.minor = element_blank())
 
 
-df=five_batch_A
+df=subset(incorp_only, treatment=="batch_carbon")
 df2 <- df |>
   mutate(Copy_Number = as.numeric(as.character(Copy_Number)))
 
-fit <- lm(Copy_Number ~ observed_EAF, data = df2)
+fit <- lm(Copy_Number ~ observed_EAF_RNA, data = df2)
 summary(fit)
 ```
 
 ```
 ## 
 ## Call:
-## lm(formula = Copy_Number ~ observed_EAF, data = df2)
+## lm(formula = Copy_Number ~ observed_EAF_RNA, data = df2)
 ## 
 ## Residuals:
 ##     Min      1Q  Median      3Q     Max 
-## -1.5451 -1.0066 -0.3194  0.5330  4.1788 
+## -1.5448 -1.0058 -0.3196  0.5328  4.1778 
 ## 
 ## Coefficients:
-##              Estimate Std. Error t value Pr(>|t|)  
-## (Intercept)    1.1856     0.5486   2.161   0.0356 *
-## observed_EAF   5.0807     2.0137   2.523   0.0149 *
+##                  Estimate Std. Error t value Pr(>|t|)  
+## (Intercept)        1.1876     0.5479   2.168   0.0351 *
+## observed_EAF_RNA   4.8676     1.9295   2.523   0.0149 *
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ## 
 ## Residual standard error: 1.308 on 49 degrees of freedom
-## Multiple R-squared:  0.115,	Adjusted R-squared:  0.09691 
-## F-statistic: 6.366 on 1 and 49 DF,  p-value: 0.01493
+## Multiple R-squared:  0.115,	Adjusted R-squared:  0.09689 
+## F-statistic: 6.364 on 1 and 49 DF,  p-value: 0.01494
 ```
 
 ``` r
-gplot_batch_A=ggplot(df2, aes(x = observed_EAF, y = Copy_Number)) +
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+gplot_batch_A=ggplot(df2, aes(x = observed_EAF_RNA, y = Copy_Number)) +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   geom_point() +
   geom_smooth(method = "lm", formula = y ~ x) +
   theme_bw()  +
@@ -1465,38 +1494,38 @@ gplot_batch_A=ggplot(df2, aes(x = observed_EAF, y = Copy_Number)) +
 
 
 
-df=five_chemo_A
+df=subset(incorp_only, treatment=="Chemo_carbon")
 df2 <- df |>
   mutate(Copy_Number = as.numeric(as.character(Copy_Number)))
 
-fit <- lm(Copy_Number ~ observed_EAF, data = df2)
+fit <- lm(Copy_Number ~ observed_EAF_RNA, data = df2)
 summary(fit)
 ```
 
 ```
 ## 
 ## Call:
-## lm(formula = Copy_Number ~ observed_EAF, data = df2)
+## lm(formula = Copy_Number ~ observed_EAF_RNA, data = df2)
 ## 
 ## Residuals:
 ##     Min      1Q  Median      3Q     Max 
-## -2.2006 -0.9471 -0.5741  0.7642  6.4126 
+## -2.1948 -0.9460 -0.5798  0.7670  6.4082 
 ## 
 ## Coefficients:
-##              Estimate Std. Error t value Pr(>|t|)   
-## (Intercept)    2.1681     0.7274   2.980  0.00589 **
-## observed_EAF   5.3647     4.7446   1.131  0.26778   
+##                  Estimate Std. Error t value Pr(>|t|)   
+## (Intercept)        2.1809     0.7261   3.004  0.00557 **
+## observed_EAF_RNA   5.0126     4.5011   1.114  0.27490   
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ## 
-## Residual standard error: 1.817 on 28 degrees of freedom
-## Multiple R-squared:  0.04367,	Adjusted R-squared:  0.00951 
-## F-statistic: 1.278 on 1 and 28 DF,  p-value: 0.2678
+## Residual standard error: 1.819 on 28 degrees of freedom
+## Multiple R-squared:  0.04241,	Adjusted R-squared:  0.008214 
+## F-statistic:  1.24 on 1 and 28 DF,  p-value: 0.2749
 ```
 
 ``` r
-gplot_chemo_A=ggplot(df2, aes(x = observed_EAF, y = Copy_Number)) +
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+gplot_chemo_A=ggplot(df2, aes(x = observed_EAF_RNA, y = Copy_Number)) +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   geom_point() +
   geom_smooth(method = "lm", formula = y ~ x) +
   theme_bw()  +
@@ -1508,7 +1537,7 @@ gplot_chemo_A=ggplot(df2, aes(x = observed_EAF, y = Copy_Number)) +
 cowplot::plot_grid(gplot_glucose_A, gplot_batch_A, gplot_chemo_A, ncol=3)
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-16-1.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-17-1.png)<!-- -->
 
 
 ## Figure 3 b
@@ -1592,7 +1621,7 @@ incorp_w_ioc |>
 ```
 
 ``` r
-plot_ioc=ggplot(incorp_w_ioc, aes(x=observed_EAF, y=IoC_genus_mean)) +
+plot_ioc=ggplot(incorp_w_ioc, aes(x=observed_EAF_RNA, y=IoC_genus_mean)) +
   geom_point(aes(color=Class_ag), size=3) +
   geom_smooth(method = "lm", se = TRUE, col='black',fullrange=TRUE)  +
   stat_poly_eq(formula = y ~ x,
@@ -1602,7 +1631,7 @@ plot_ioc=ggplot(incorp_w_ioc, aes(x=observed_EAF, y=IoC_genus_mean)) +
   theme_bw(base_size=12) +
   xlab("Excess Atom Fraction") +
   ylab("Index of copiotrophy") + 
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   theme(axis.line = element_line(colour = "black"),
     panel.grid.major = element_blank(),
     strip.text = element_text(size = 12),
@@ -1616,15 +1645,15 @@ plot_ioc
 ![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/copy-ico-1.png)<!-- -->
 
 ``` r
-formula = incorp_w_ioc$IoC_genus_mean ~ incorp_w_ioc$observed_EAF * incorp_w_ioc$culture * incorp_w_ioc$substrate
+formula = incorp_w_ioc$IoC_genus_mean ~ incorp_w_ioc$observed_EAF_RNA * incorp_w_ioc$culture * incorp_w_ioc$substrate
 
-ggplot(incorp_w_ioc, aes(x=observed_EAF, y=IoC_genus_mean, color=Class_ag)) +
+ggplot(incorp_w_ioc, aes(x=observed_EAF_RNA, y=IoC_genus_mean, color=Class_ag)) +
   #geom_point(size=as.numeric(incorp_only$copy_number)*0.7, alpha=0.8) +
   geom_point(size=3) +
   geom_smooth(method = "lm", se = TRUE, col='black',fullrange=TRUE)  +
   facet_wrap(culture ~ substrate) +
   theme_bw(base_size=12) +
-      geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+      geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   xlab("Excess Atomic Fraction") +
   ylab("Index of Copiotrophy") + 
   theme(axis.line = element_line(colour = "black"),
@@ -1638,13 +1667,13 @@ ggplot(incorp_w_ioc, aes(x=observed_EAF, y=IoC_genus_mean, color=Class_ag)) +
 ![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/copy-ico-2.png)<!-- -->
 
 ``` r
-copio_plot=ggplot(incorp_w_ioc, aes(x=observed_EAF, y=IoC_genus_mean, color=Class_ag)) +
+copio_plot=ggplot(incorp_w_ioc, aes(x=observed_EAF_RNA, y=IoC_genus_mean, color=Class_ag)) +
   #geom_point(size=as.numeric(incorp_only$copy_number)*0.7, alpha=0.8) +
   geom_point(size=3) +
   geom_smooth(method = "lm", se = TRUE, col='black',fullrange=TRUE)  +
   facet_wrap(culture ~ substrate) +
   theme_bw(base_size=12) +
-        geom_errorbar(aes(xmin = lower, xmax = upper), width = 0) +
+        geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0) +
   xlab("Excess Atomic Fraction") +
   ylab("Index of Copiotrophy") + 
   theme(axis.line = element_line(colour = "black"),
@@ -1672,7 +1701,7 @@ quahog=cowplot::plot_grid(plot_16sa,copio_plota,
 #ggsave('figure2_withioc.svg', plot=quahog, dpi=300)
 
 
-copio_plot3=ggplot(incorp_w_ioc, aes(x=A, y=IoC_genus_mean, color=Class_ag)) +
+copio_plot3=ggplot(incorp_w_ioc, aes(x=observed_EAF_RNA, y=IoC_genus_mean, color=Class_ag)) +
   #geom_point(size=as.numeric(incorp_only$copy_number)*0.7, alpha=0.8) +
   geom_point(size=3) +
   geom_smooth(method = "lm", se = TRUE, col='black',fullrange=TRUE)  +
@@ -1687,50 +1716,50 @@ copio_plot3=ggplot(incorp_w_ioc, aes(x=A, y=IoC_genus_mean, color=Class_ag)) +
     panel.grid.minor = element_blank(), legend.position = 'bottom') +
     scale_color_manual(values=custom_colors_class) + force_panelsizes(rows = unit(2.5, "in"), 
                      cols = unit(2.5, "in"))
-copio_plot3
+#copio_plot3
 
 
-ggsave('copioplot_legend.svg', plot=copio_plot3, dpi=300)
+#ggsave('copioplot_legend.svg', plot=copio_plot3, dpi=300)
 
-cowplot::plot_grid(copio_plot3,
-                   align='h',
-                   axis='l',
-                   byrow=TRUE,
-                   nrow=2)
+#cowplot::plot_grid(copio_plot3,
+         #          align='h',
+        #           axis='l',
+          #         byrow=TRUE,
+         #          nrow=2)
 ```
 
 ### stats generated from here
 
 ``` r
 df2=subset(incorp_w_ioc, treatment=="batch_glucose")
-fit <- lm(IoC_genus_mean ~ observed_EAF, data = df2)
+fit <- lm(IoC_genus_mean ~ observed_EAF_RNA, data = df2)
 summary(fit)
 ```
 
 ```
 ## 
 ## Call:
-## lm(formula = IoC_genus_mean ~ observed_EAF, data = df2)
+## lm(formula = IoC_genus_mean ~ observed_EAF_RNA, data = df2)
 ## 
 ## Residuals:
 ##     Min      1Q  Median      3Q     Max 
-## -0.9960 -0.4896 -0.2822  0.1697  1.9089 
+## -0.9964 -0.4898 -0.2818  0.1692  1.9066 
 ## 
 ## Coefficients:
-##              Estimate Std. Error t value Pr(>|t|)    
-## (Intercept)    2.4458     0.2400  10.192 4.83e-13 ***
-## observed_EAF   2.1558     0.5534   3.895 0.000338 ***
+##                  Estimate Std. Error t value Pr(>|t|)    
+## (Intercept)        2.4467     0.2396  10.210 4.57e-13 ***
+## observed_EAF_RNA   2.0657     0.5300   3.898 0.000335 ***
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ## 
-## Residual standard error: 0.7446 on 43 degrees of freedom
-## Multiple R-squared:  0.2608,	Adjusted R-squared:  0.2436 
-## F-statistic: 15.17 on 1 and 43 DF,  p-value: 0.0003376
+## Residual standard error: 0.7444 on 43 degrees of freedom
+## Multiple R-squared:  0.2611,	Adjusted R-squared:  0.2439 
+## F-statistic: 15.19 on 1 and 43 DF,  p-value: 0.000335
 ```
 
 ``` r
-gplot_glucose_A=ggplot(df2, aes(x = observed_EAF, y = IoC_genus_mean)) +
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0, orientation = "y") +
+gplot_glucose_A=ggplot(df2, aes(x = observed_EAF_RNA, y = IoC_genus_mean)) +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0, orientation = "y") +
   geom_point() +
   geom_smooth(method = "lm", formula = y ~ x) +
   theme_bw()  +
@@ -1741,34 +1770,34 @@ gplot_glucose_A=ggplot(df2, aes(x = observed_EAF, y = IoC_genus_mean)) +
 
 
 df2=subset(incorp_w_ioc, treatment=="batch_carbon")
-fit <- lm(IoC_genus_mean ~ observed_EAF, data = df2)
+fit <- lm(IoC_genus_mean ~ observed_EAF_RNA, data = df2)
 summary(fit)
 ```
 
 ```
 ## 
 ## Call:
-## lm(formula = IoC_genus_mean ~ observed_EAF, data = df2)
+## lm(formula = IoC_genus_mean ~ observed_EAF_RNA, data = df2)
 ## 
 ## Residuals:
 ##     Min      1Q  Median      3Q     Max 
-## -0.9223 -0.5137 -0.2084  0.2098  2.1488 
+## -0.9223 -0.5137 -0.2082  0.2101  2.1485 
 ## 
 ## Coefficients:
-##              Estimate Std. Error t value Pr(>|t|)    
-## (Intercept)    2.8362     0.3616   7.843 6.01e-09 ***
-## observed_EAF   1.3723     1.3148   1.044    0.304    
+##                  Estimate Std. Error t value Pr(>|t|)    
+## (Intercept)        2.8367     0.3612   7.853 5.85e-09 ***
+## observed_EAF_RNA   1.3148     1.2597   1.044    0.304    
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ## 
 ## Residual standard error: 0.7416 on 32 degrees of freedom
-## Multiple R-squared:  0.03292,	Adjusted R-squared:  0.002701 
+## Multiple R-squared:  0.03292,	Adjusted R-squared:  0.002699 
 ## F-statistic: 1.089 on 1 and 32 DF,  p-value: 0.3044
 ```
 
 ``` r
-gplot_batch_A=ggplot(df2, aes(x = observed_EAF, y = IoC_genus_mean)) +
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0, orientation = "y") +
+gplot_batch_A=ggplot(df2, aes(x = observed_EAF_RNA, y = IoC_genus_mean)) +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0, orientation = "y") +
   geom_point() +
   geom_smooth(method = "lm", formula = y ~ x) +
   theme_bw()  +
@@ -1780,34 +1809,35 @@ gplot_batch_A=ggplot(df2, aes(x = observed_EAF, y = IoC_genus_mean)) +
 
 
 df2=subset(incorp_w_ioc, treatment=="Chemo_carbon")
-fit <- lm(IoC_genus_mean ~ observed_EAF, data = df2)
+fit <- lm(IoC_genus_mean ~ observed_EAF_RNA, data = df2)
 summary(fit)
 ```
 
 ```
 ## 
 ## Call:
-## lm(formula = IoC_genus_mean ~ observed_EAF, data = df2)
+## lm(formula = IoC_genus_mean ~ observed_EAF_RNA, data = df2)
 ## 
 ## Residuals:
 ##     Min      1Q  Median      3Q     Max 
-## -1.0916 -0.5333 -0.2639  0.6195  1.8917 
+## -1.0895 -0.5341 -0.2684  0.6188  1.8983 
 ## 
 ## Coefficients:
-##              Estimate Std. Error t value Pr(>|t|)    
-## (Intercept)    3.8759     0.4283   9.049 6.56e-08 ***
-## observed_EAF   0.5815     2.5631   0.227    0.823    
+##                  Estimate Std. Error t value Pr(>|t|)    
+## (Intercept)        3.8827     0.4273   9.086 6.19e-08 ***
+## observed_EAF_RNA   0.5094     2.4291   0.210    0.836    
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ## 
-## Residual standard error: 0.8422 on 17 degrees of freedom
-## Multiple R-squared:  0.003019,	Adjusted R-squared:  -0.05563 
-## F-statistic: 0.05148 on 1 and 17 DF,  p-value: 0.8232
+## Residual standard error: 0.8424 on 17 degrees of freedom
+## Multiple R-squared:  0.00258,	Adjusted R-squared:  -0.05609 
+## F-statistic: 0.04397 on 1 and 17 DF,  p-value: 0.8364
 ```
 
 ``` r
-gplot_chemo_A=ggplot(df2, aes(x = observed_EAF, y = IoC_genus_mean)) +
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0, orientation = "y") +
+gplot_chemo_A=ggplot(df2, aes(x = observed_EAF_RNA, y = IoC_genus_mean)) +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA),
+                width = 0, orientation = "y") +
   geom_point() +
   geom_smooth(method = "lm", formula = y ~ x) +
   theme_bw()  +
@@ -1828,14 +1858,13 @@ cowplot::plot_grid(gplot_glucose_A, gplot_batch_A, gplot_chemo_A, ncol=3)
 multi=subset(incorp_only, Substrate=="multi" & Culture=="batch")
 single=subset(incorp_only, Substrate=="single" & Culture=="batch")
 
-# ---- shared batch incorporators, with each treatment's CI ----
 both <- merge(
-  single[, c("feature_id", "A", "lower", "upper", "Class", "copy_number")],
-  multi[,  c("feature_id", "A", "lower", "upper")],
+  single[, c("feature_id", "observed_EAF_RNA", "lower_RNA", "upper_RNA", "Class", "copy_number")],
+  multi[,  c("feature_id", "observed_EAF_RNA", "lower_RNA", "upper_RNA")],
   by = "feature_id", suffixes = c("_single", "_multi")
 )
-both$Single <- both$A_single
-both$Multi  <- both$A_multi
+both$Single <- both$observed_EAF_RNA_single
+both$Multi  <- both$observed_EAF_RNA_multi
 
 custom_colors_class=c("Acidimicrobiia" ="#f21277",
                       "Actinobacteria" ="#a02016",
@@ -1850,29 +1879,29 @@ custom_colors_class=c("Acidimicrobiia" ="#f21277",
 both$Class_ag = ifelse(both$Class %in% names(custom_colors_class), as.character(both$Class), "Other")
 both$Class_ag = factor(both$Class_ag, levels = names(custom_colors_class))
 
-# ---- regression stats for the annotation ----
-summary(lm(Single ~ Multi, data = both))
+summary(lm(observed_EAF_RNA_multi ~ observed_EAF_RNA_single, data = both))
 ```
 
 ```
 ## 
 ## Call:
-## lm(formula = Single ~ Multi, data = both)
+## lm(formula = observed_EAF_RNA_multi ~ observed_EAF_RNA_single, 
+##     data = both)
 ## 
 ## Residuals:
-##      Min       1Q   Median       3Q      Max 
-## -0.22377 -0.10893  0.00129  0.09399  0.49310 
+##       Min        1Q    Median        3Q       Max 
+## -0.217453 -0.030362  0.005018  0.039534  0.137934 
 ## 
 ## Coefficients:
-##             Estimate Std. Error t value Pr(>|t|)    
-## (Intercept)  0.01786    0.06831   0.261    0.795    
-## Multi        1.34593    0.24315   5.535 1.52e-06 ***
+##                         Estimate Std. Error t value Pr(>|t|)    
+## (Intercept)              0.16003    0.02376   6.736 2.52e-08 ***
+## observed_EAF_RNA_single  0.30157    0.05437   5.546 1.47e-06 ***
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ## 
-## Residual standard error: 0.143 on 45 degrees of freedom
-## Multiple R-squared:  0.4051,	Adjusted R-squared:  0.3919 
-## F-statistic: 30.64 on 1 and 45 DF,  p-value: 1.519e-06
+## Residual standard error: 0.07054 on 45 degrees of freedom
+## Multiple R-squared:  0.406,	Adjusted R-squared:  0.3928 
+## F-statistic: 30.76 on 1 and 45 DF,  p-value: 1.465e-06
 ```
 
 ``` r
@@ -1884,9 +1913,27 @@ nrow(both)
 ```
 
 ``` r
-ggplot(both, aes(x=as.numeric(A_multi), y=as.numeric(A_single),  color=Class_ag)) +
-  geom_errorbar(aes(ymin = lower_single, ymax = upper_single), width = 0, alpha = 0.6) +
-  geom_errorbar(aes(xmin = lower_multi,  xmax = upper_multi),  width = 0, alpha = 0.6) +
+t.test(both$observed_EAF_RNA_single,both$observed_EAF_RNA_multi)
+```
+
+```
+## 
+## 	Welch Two Sample t-test
+## 
+## data:  both$observed_EAF_RNA_single and both$observed_EAF_RNA_multi
+## t = 3.727, df = 65.623, p-value = 0.0004058
+## alternative hypothesis: true difference in means is not equal to 0
+## 95 percent confidence interval:
+##  0.05341016 0.17668933
+## sample estimates:
+## mean of x mean of y 
+## 0.3938594 0.2788096
+```
+
+``` r
+ggplot(both, aes(x=as.numeric(observed_EAF_RNA_multi), y=as.numeric(observed_EAF_RNA_single),  color=Class_ag)) +
+  geom_errorbar(aes(ymin = lower_RNA_single, ymax = upper_RNA_single), width = 0, alpha = 0.6) +
+  geom_errorbar(aes(xmin = lower_RNA_multi,  xmax = upper_RNA_multi),  width = 0, alpha = 0.6) +
   geom_point(size=as.numeric(both$copy_number), alpha=0.8) +
   theme_bw() +
   coord_cartesian(xlim = c(0, 0.8), ylim = c(0, 0.8)) +
@@ -1913,10 +1960,10 @@ library(dplyr)
 both <- both %>%
   mutate(copy_number = as.numeric(as.character(copy_number)))
 
-new2=ggplot(both, aes(x=as.numeric(Multi), y=as.numeric(Single),  color=Class)) +
+new2=ggplot(both, aes(x=as.numeric(observed_EAF_RNA_multi), y=as.numeric(observed_EAF_RNA_single),  color=Class)) +
   geom_smooth(aes(group = 1), method = "lm", se = TRUE, col='black',fullrange=TRUE,linewidth=1) + 
-  geom_errorbar(aes(ymin = lower_single, ymax = upper_single), width = 0, alpha = 0.6, linewidth = 0.3) +
-  geom_errorbar(aes(xmin = lower_multi,  xmax = upper_multi),  width = 0, alpha = 0.6, linewidth = 0.3) +
+  geom_errorbar(aes(ymin = lower_RNA_single, ymax = upper_RNA_single), width = 0, alpha = 0.6, linewidth = 0.3) +
+  geom_errorbar(aes(xmin = lower_RNA_multi,  xmax = upper_RNA_multi),  width = 0, alpha = 0.6, linewidth = 0.3) +
   geom_point(aes(size=as.numeric(copy_number)), alpha=0.8, show.legend=TRUE) +
   theme_bw(base_size = 14) + 
   scale_size(range = c(2, 9), breaks = c(1, 4, 7)) +
@@ -1946,7 +1993,7 @@ new2
 
 ``` r
 both <- both %>%
-  mutate(ratio = as.numeric(Multi) / as.numeric(Single))
+  mutate(ratio = as.numeric(observed_EAF_RNA_multi) / as.numeric(observed_EAF_RNA_single))
 
 median(both$ratio)
 ```
@@ -1956,120 +2003,11 @@ median(both$ratio)
 ```
 
 ``` r
-multi=subset(incorp_only, Substrate=="multi" & Culture=="batch")
-single=subset(incorp_only, Substrate=="single" & Culture=="batch")
-
-both <- merge(
-  single[, c("feature_id", "A", "lower", "upper", "Class", "copy_number")],
-  multi[,  c("feature_id", "A", "lower", "upper")],
-  by = "feature_id", suffixes = c("_single", "_multi")
-)
-both$Single <- both$A_single
-both$Multi  <- both$A_multi
-
-custom_colors_class=c("Acidimicrobiia" ="#f21277",
-                      "Actinobacteria" ="#a02016",
-                      "Alphaproteobacteria" ="#ffb659",
-                      "Bacteroidia" = "#48591c",
-                      "Other" = 'gray',
-                      "Deltaproteobacteria" ="#01a34a",
-                      "Gammaproteobacteria" ="#7bc6ff",
-                      "Planctomycetacia" ="#00539e",
-                      "Verrucomicrobiae" ="#6868f2")
-
-both$Class_ag = ifelse(both$Class %in% names(custom_colors_class), as.character(both$Class), "Other")
-both$Class_ag = factor(both$Class_ag, levels = names(custom_colors_class))
-
-# ---- regression stats for the annotation ----
-summary(lm(Single ~ Multi, data = both))
+mean(both$ratio)
 ```
 
 ```
-## 
-## Call:
-## lm(formula = Single ~ Multi, data = both)
-## 
-## Residuals:
-##      Min       1Q   Median       3Q      Max 
-## -0.22377 -0.10893  0.00129  0.09399  0.49310 
-## 
-## Coefficients:
-##             Estimate Std. Error t value Pr(>|t|)    
-## (Intercept)  0.01786    0.06831   0.261    0.795    
-## Multi        1.34593    0.24315   5.535 1.52e-06 ***
-## ---
-## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
-## 
-## Residual standard error: 0.143 on 45 degrees of freedom
-## Multiple R-squared:  0.4051,	Adjusted R-squared:  0.3919 
-## F-statistic: 30.64 on 1 and 45 DF,  p-value: 1.519e-06
-```
-
-``` r
-nrow(both)
-```
-
-```
-## [1] 47
-```
-
-``` r
-ggplot(both, aes(x=as.numeric(A_multi), y=as.numeric(A_single),  color=Class_ag)) +
-  geom_errorbar(aes(ymin = lower_single, ymax = upper_single), width = 0, alpha = 0.6) +
-  geom_errorbar(aes(xmin = lower_multi,  xmax = upper_multi),  width = 0, alpha = 0.6) +
-  geom_point(size=as.numeric(both$copy_number), alpha=0.8) +
-  theme_bw() +
-  coord_cartesian(xlim = c(0, 0.8), ylim = c(0, 0.8)) +
-  theme(axis.line = element_line(colour = "black"),
-    panel.grid.major = element_blank(),
-    panel.grid.minor = element_blank()) +
-    geom_smooth(aes(group = 1), method = "lm", se = TRUE, col='black',fullrange=TRUE) + 
-    geom_abline(intercept = 0, slope = 1, color = "black", linetype = "dashed", linewidth = 1) +
-  xlab("EAF multi-substrate batch") +
-  ylab("EAF single-substrate batch") +
-#  annotate("text", label="R2 = 0.30 \n F = 25.38 \n p = 5.4 e-6", x=0.6, y=0.4) +
-  scale_color_manual(values=custom_colors_class)
-```
-
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/batch-bb-1.png)<!-- -->
-
-``` r
-# new
-fit4 <- summary(lm(Single ~ Multi, data = both))
-lab4 <- paste0("R\u00b2 = ", sprintf("%.2f", fit4$r.squared),
-               "\nF = ", sprintf("%.2f", fit4$fstatistic[1]),
-              "\np = ", format(signif(coef(fit4)[2, 4], 2), scientific = TRUE))
-library(dplyr)
-both <- both %>%
-  mutate(copy_number = as.numeric(as.character(copy_number)))
-
-new2=ggplot(both, aes(x=as.numeric(Multi), y=as.numeric(Single),  color=Class)) +
-  geom_smooth(aes(group = 1), method = "lm", se = TRUE, col='black',fullrange=TRUE,linewidth=1) + 
-  geom_errorbar(aes(ymin = lower_single, ymax = upper_single), width = 0, alpha = 0.6, linewidth = 0.3) +
-  geom_errorbar(aes(xmin = lower_multi,  xmax = upper_multi),  width = 0, alpha = 0.6, linewidth = 0.3) +
-  geom_point(aes(size=as.numeric(copy_number)), alpha=0.8, show.legend=TRUE) +
-  theme_bw(base_size = 14) + 
-  scale_size(range = c(2, 9), breaks = c(1, 4, 7)) +
-  ylim(c(0,0.8)) + xlim(c(0,0.8))  +
-  theme(axis.line = element_line(colour = "black"),
-    panel.grid.major = element_blank(),
-    panel.grid.minor = element_blank(),
-    strip.text = element_text(size = 12)) +
-  geom_abline(intercept = 0, slope = 1, color = "black", linetype = "dashed") +
-  xlab("EAF multi-substrate batch") +
-  ylab("EAF single-substrate batch") +
-  labs(size = "16S Gene Copy Number") +
-# annotate("text", label = lab4, x = 0.6, y = 0.2, hjust = 0, size = 4.5) +
-  scale_color_manual(values=custom_colors_class) +
-  guides(color = guide_legend(override.aes = list(size = 5, linetype = 0)))
-
-new2
-```
-
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/batch-bb-2.png)<!-- -->
-
-``` r
-#ggsave(filename = 'figure4.svg', new2, dpi=300,height=3.7, width=6, units='in')
+## [1] 0.8768127
 ```
 
 
@@ -2079,11 +2017,11 @@ new2
 ##### eaf between treatments
 
 ``` r
-a=aov(incorp_only$observed_EAF~incorp_only$treatment)
-boxplot(incorp_only$observed_EAF~incorp_only$treatment)
+a=aov(incorp_only$observed_EAF_RNA~incorp_only$treatment)
+boxplot(incorp_only$observed_EAF_RNA~incorp_only$treatment)
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-17-1.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-18-1.png)<!-- -->
 
 ``` r
 summary(a)
@@ -2091,8 +2029,8 @@ summary(a)
 
 ```
 ##                        Df Sum Sq Mean Sq F value   Pr(>F)    
-## incorp_only$treatment   2  1.271  0.6353   28.09 5.39e-11 ***
-## Residuals             141  3.189  0.0226                     
+## incorp_only$treatment   2  1.368  0.6842   27.76 6.84e-11 ***
+## Residuals             141  3.475  0.0246                     
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ```
@@ -2102,28 +2040,28 @@ tuk=TukeyHSD(a)
 plot(tuk)
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-17-2.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-18-2.png)<!-- -->
 
 ``` r
-aggregate(observed_EAF ~ treatment, data = incorp_only, FUN = mean)
+aggregate(observed_EAF_RNA ~ treatment, data = incorp_only, FUN = mean)
 ```
 
 ```
-##       treatment observed_EAF
-## 1  batch_carbon    0.2567717
-## 2 batch_glucose    0.3799381
-## 3  Chemo_carbon    0.1364361
+##       treatment observed_EAF_RNA
+## 1  batch_carbon        0.2676095
+## 2 batch_glucose        0.3959770
+## 3  Chemo_carbon        0.1434629
 ```
 
 ``` r
-aggregate(observed_EAF ~ treatment, data = incorp_only, FUN = sd)
+aggregate(observed_EAF_RNA ~ treatment, data = incorp_only, FUN = sd)
 ```
 
 ```
-##       treatment observed_EAF
-## 1  batch_carbon   0.09186945
-## 2 batch_glucose   0.20556485
-## 3  Chemo_carbon   0.07112750
+##       treatment observed_EAF_RNA
+## 1  batch_carbon       0.09588325
+## 2 batch_glucose       0.21448075
+## 3  Chemo_carbon       0.07502545
 ```
 
 ##### gene copy number between treatments
@@ -2133,7 +2071,7 @@ a=aov(as.numeric(incorp_only$Copy_Number)~incorp_only$treatment)
 boxplot(as.numeric(incorp_only$Copy_Number)~incorp_only$treatment)
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-18-1.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-19-1.png)<!-- -->
 
 ``` r
 summary(a)
@@ -2150,7 +2088,7 @@ tuk=TukeyHSD(a)
 plot(tuk)
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-18-2.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-19-2.png)<!-- -->
 
 ``` r
 aggregate(as.numeric(Copy_Number) ~ treatment, data = incorp_only, FUN = mean)
@@ -2191,7 +2129,7 @@ a=aov(as.numeric(incorp_w_ioc$IoC_genus_mean)~incorp_w_ioc$treatment)
 boxplot(as.numeric(incorp_w_ioc$IoC_genus_mean)~incorp_w_ioc$treatment)
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-19-1.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-20-1.png)<!-- -->
 
 ``` r
 summary(a)
@@ -2210,7 +2148,7 @@ tuk=TukeyHSD(a)
 plot(tuk)
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-19-2.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-20-2.png)<!-- -->
 
 ``` r
 aggregate(as.numeric(IoC_genus_mean) ~ treatment, data = incorp_w_ioc, FUN = mean)
@@ -2246,30 +2184,12 @@ aggregate(as.numeric(IoC_genus_mean) ~ treatment, data = incorp_w_ioc, FUN = sd)
 incorp_only2=incorp_only
 ## add 
 library(dplyr)
-incorp_only2 <- incorp_only2 %>%
-  left_join(shift_df %>% dplyr::select(treatment, feature_id, W_unlab),
-            by = c("treatment", "feature_id"))
-
-incorp_only2$Class_ag=incorp_only2$Class
-incorp_only2$Class_ag=as.factor(incorp_only2$Class_ag)
-
-custom_colors_class=c("Acidimicrobiia" ="#f21277",
-                      "Actinobacteria" ="#a02016",
-                      "Alphaproteobacteria" ="#ffb659",
-                      "Bacteroidia" = "#48591c",
-                                            "Other" = 'gray',
-
-                      "Deltaproteobacteria" ="#01a34a",
-                      "Gammaproteobacteria" ="#7bc6ff",
-                      "Planctomycetacia" ="#00539e",
-                      "Verrucomicrobiae" ="#6868f2")
-
-desired_order=c("single", "multi")
-incorp_only2$Substrate <- factor(incorp_only2$Substrate, levels = desired_order)
 
 
-ggplot(incorp_only2, aes(x=A, y=W_unlab, fill=Class_ag, color=Class_ag)) + 
-  geom_errorbar(aes(xmin = lower,  xmax = upper),  width = 0, alpha = 0.6) +
+
+
+ggplot(incorp_only2, aes(x=observed_EAF_RNA, y=W_unlab, fill=Class_ag, color=Class_ag)) + 
+  geom_errorbar(aes(xmin = lower_RNA,  xmax = upper_RNA),  width = 0, alpha = 0.6) +
    geom_point(size=as.numeric(incorp_only2$copy_number),alpha=0.7) +
   #geom_point(size=3) +
   facet_wrap(Culture ~ Substrate) +
@@ -2291,8 +2211,8 @@ ggplot(incorp_only2, aes(x=A, y=W_unlab, fill=Class_ag, color=Class_ag)) +
 
 ``` r
 # new
-gplot_s2=ggplot(incorp_only2, aes(x=A, y=W_unlab,  fill=Class_ag, color= Class_ag,size=copy_number)) +
-geom_errorbar(aes(xmin = lower,  xmax = upper), linewidth=1,  alpha = 0.6) +
+gplot_s2=ggplot(incorp_only2, aes(x=observed_EAF_RNA, y=W_unlab,  fill=Class_ag, color= Class_ag,size=copy_number)) +
+geom_errorbar(aes(xmin = lower_RNA,  xmax = upper_RNA), linewidth=1,  alpha = 0.6) +
    geom_point(alpha=0.8,show.legend=TRUE)+
     theme_bw(base_size = 12) + 
 
@@ -2345,9 +2265,9 @@ plot_df <- incorp_only2 %>%
                                    "multi-substrate chemostat")),
          Genus_label = reorder(Genus_label, observed_EAF, FUN = mean))
 
-gplot_s3=ggplot(plot_df, aes(x = observed_EAF, y = Genus_label, fill=Class_ag)) +
+gplot_s3=ggplot(plot_df, aes(x = observed_EAF_RNA, y = Genus_label, fill=Class_ag)) +
   geom_vline(xintercept = 0, linetype = "dotted") +
-  geom_errorbar(aes(xmin = lower, xmax = upper), width = 0, orientation = "y") +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0, orientation = "y") +
   geom_point(shape = 21,  size = 2, alpha=0.7) +
   facet_grid(. ~ panel) +
   scale_fill_manual(values=custom_colors_class) +
@@ -2361,9 +2281,64 @@ gplot_s3=ggplot(plot_df, aes(x = observed_EAF, y = Genus_label, fill=Class_ag)) 
 
 
 #ggsave('si_fig4.svg', plot=gplot_s3, height=6,width=12, dpi=300)
+
+
+fme_df <- data.frame(panel = unique(plot_df$panel))
+fme_df$FME <- ifelse(grepl("single", fme_df$panel), 0.99,
+              ifelse(grepl("chemostat", fme_df$panel), 0.14, 0.221))
+
+gplot_s3=ggplot(plot_df, aes(x = observed_EAF_RNA, y = Genus_label, fill=Class_ag)) +
+  geom_vline(xintercept = 0, linetype = "dotted") +
+  geom_vline(data = fme_df, aes(xintercept = FME), linetype = "dashed", color = "gray50") +
+  geom_errorbar(aes(xmin = lower_RNA, xmax = upper_RNA), width = 0, orientation = "y") +
+  geom_point(shape = 21,  size = 2, alpha=0.7) +
+  facet_grid(. ~ panel) +
+  scale_fill_manual(values=custom_colors_class) +
+  scale_x_continuous(breaks = c(0, 0.25, 0.5, 0.75)) +
+  labs(x = expression("EAF"), y = NULL, fill = "Class") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(size = 12),
+        panel.grid.minor = element_blank(),
+        axis.text.y = element_text(size = 8, face='italic'))
+
+gplot_s3
 ```
 
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/si-fig-4-1.png)<!-- -->
 
+``` r
+#ggsave('si_fig4.svg', plot=gplot_s3, height=6,width=12, dpi=300)
+```
+
+#### get FME
+
+``` r
+batch=subset(incorp_only, treatment== 'batch_carbon')
+batch_fme=subset(batch, observed_EAF_RNA >= 0.221)
+dim(batch_fme)
+```
+
+```
+## [1] 35 28
+```
+
+``` r
+# 35 asvs greater than 0.221 out of 51
+# 68.6 %
+chemo1=subset(incorp_only, treatment== 'Chemo_carbon')
+chemo1_fme=subset(chemo1, observed_EAF_RNA >= 0.14)
+dim(chemo1_fme)
+```
+
+```
+## [1] 13 28
+```
+
+``` r
+# 13 asvs greater than 0.221 out of 30
+# 43.33 %
+```
 
 
 
@@ -7676,7 +7651,7 @@ b1_figure=ggplot(b1_summed, aes(x = Sample, y = Abundance, alluvium = Genus, str
 b1_figure
 ```
 
-![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-20-1.png)<!-- -->
+![](/Users/oliviaahern/Documents/GitHub/Sip_CopyNumber/docs/index_files/figure-html/unnamed-chunk-22-1.png)<!-- -->
 
 ``` r
 #ggsave('comm_plot.svg',plot=b1_figure, dpi=300, height=6, width =5)

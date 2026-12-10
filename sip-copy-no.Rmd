@@ -1502,7 +1502,7 @@ gplot_s3=ggplot(plot_df, aes(x = observed_EAF_RNA, y = Genus_label, fill=Class_a
   theme(strip.background = element_blank(),
         strip.text = element_text(size = 12),
         panel.grid.minor = element_blank(),
-        axis.text.y = element_text(size = 8, face='italic'))
+        axis.text.y = element_text(size = 10, face='italic'))
 
 gplot_s3
 #ggsave('si_fig4.svg', plot=gplot_s3, height=6,width=12, dpi=300)
